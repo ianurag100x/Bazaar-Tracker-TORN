@@ -6,12 +6,15 @@
   "main": "index.js",
   "scripts": {
     "dev": "node --watch index.js",
-    "start": "node index.js"
+    "start": "node index.js",
+    "db:init": "node -e \"import('./dbStore.js').then(async ({initializeDatabase}) => { await initializeDatabase(); console.log('Database schema initialized.'); process.exit(0); }).catch((error) => { console.error(error); process.exit(1); })\"",
+    "db:migrate": "node migrate.js"
   },
   "dependencies": {
     "cors": "^2.8.5",
     "csv-parse": "^5.6.0",
     "csv-stringify": "^6.5.2",
-    "express": "^4.21.2"
+    "express": "^4.21.2",
+    "pg": "^8.23.0"
   }
 }

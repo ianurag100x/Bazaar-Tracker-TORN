@@ -2,7 +2,8 @@ import express from 'express';
 import cors from 'cors';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import * as store from './csvStore.js';
+import * as store from './dbStore.js';
+import { closeDb } from './db.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
@@ -102,34 +103,52 @@ api.get('/export/json', async (_req, res) => {
   res.json({ version: 2, exportedAt: Date.now(), transactions, settings, income, categories });
 });
 
-api.get('/export/transactions.csv', (_req, res) => {
-  res.download(store.paths.TRANSACTIONS_CSV, 'transactions.csv');
+api.get('/export/transactions.csv', async (_req, res) => {
+  res.type('text/csv').attachment('transactions.csv').send(await store.exportTransactionsCsv());
 });
 
-api.get('/export/settings.csv', (_req, res) => {
-  res.download(store.paths.SETTINGS_CSV, 'settings.csv');
+api.get('/export/settings.csv', async (_req, res) => {
+  res.type('text/csv').attachment('settings.csv').send(await store.exportSettingsCsv());
 });
 
-api.get('/export/income.csv', (_req, res) => {
-  res.download(store.paths.INCOME_CSV, 'income.csv');
+api.get('/export/income.csv', async (_req, res) => {
+  res.type('text/csv').attachment('income.csv').send(await store.exportIncomeCsv());
 });
 
-api.get('/export/categories.csv', (_req, res) => {
-  res.download(store.paths.CATEGORIES_CSV, 'categories.csv');
+api.get('/export/categories.csv', async (_req, res) => {
+  res.type('text/csv').attachment('categories.csv').send(await store.exportCategoriesCsv());
 });
 
 api.post('/import/json', async (req, res) => {
-  const { transactions = [], settings, mode = 'merge' } = req.body;
-  if (mode === 'replace') await store.deleteAllTransactions();
-  const cleaned = transactions.map(({ id: _id, ...rest }) => rest);
-  const created = await store.addTransactions(cleaned);
+  const {
+    transactions = [],
+    settings,
+    income = [],
+    categories = [],
+    mode = 'merge',
+  } = req.body;
+
+  if (mode === 'replace') {
+    await store.deleteAllTransactions();
+    await store.deleteAllIncome();
+  }
+
+  // Restore categories first so imported income.categoryId values remain valid.
+  for (const category of categories) await store.upsertCategory(category);
+
+  const cleanedTransactions = transactions.map(({ id: _id, ...rest }) => rest);
+  const createdTransactions = await store.addTransactions(cleanedTransactions);
+
+  const cleanedIncome = income.map(({ id: _id, ...rest }) => rest);
+  for (const entry of cleanedIncome) await store.addIncome(entry);
+
   if (settings) await store.saveSettings(settings);
-  res.json({ imported: created.length });
+
+  res.json({ imported: createdTransactions.length, importedIncome: cleanedIncome.length });
 });
 
 app.use('/api', api);
 
-// In production, serve the built frontend from the same process so this is a single deployable service.
 const distPath = path.join(__dirname, '..', 'dist');
 app.use(express.static(distPath));
 app.get('*', (req, res, next) => {
@@ -139,6 +158,28 @@ app.get('*', (req, res, next) => {
   });
 });
 
-app.listen(PORT, () => {
-  console.log(`Bazaar Flip Tracker API + web server running on http://localhost:${PORT}`);
+let server;
+
+async function start() {
+  await store.initializeDatabase();
+  server = app.listen(PORT, () => {
+    console.log(`Bazaar Flip Tracker API + web server running on port ${PORT}`);
+  });
+}
+
+async function shutdown(signal) {
+  console.log(`${signal} received, shutting down...`);
+  server.close(async () => {
+    await closeDb();
+    process.exit(0);
+  });
+}
+
+process.on('SIGTERM', () => shutdown('SIGTERM'));
+process.on('SIGINT', () => shutdown('SIGINT'));
+
+start().catch(async (error) => {
+  console.error('Failed to start Bazaar Flip Tracker:', error);
+  await closeDb();
+  process.exit(1);
 });
