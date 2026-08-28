@@ -9,7 +9,7 @@ CREATE TABLE IF NOT EXISTS transactions (
   item_name TEXT NOT NULL,
   type TEXT NOT NULL,
   quantity BIGINT NOT NULL,
-  unit_price BIGINT NOT NULL,
+  unit_price DOUBLE PRECISION NOT NULL,
   total_price BIGINT NOT NULL,
   timestamp BIGINT NOT NULL,
   source TEXT NOT NULL,
