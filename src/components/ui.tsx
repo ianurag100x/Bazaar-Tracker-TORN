@@ -1,145 +1,140 @@
-import type { ButtonHTMLAttributes, InputHTMLAttributes, ReactNode, SelectHTMLAttributes } from 'react';
+import Link from "next/link";
+import type { ReactNode } from "react";
 
-export function Card({ children, className = '' }: { children: ReactNode; className?: string }) {
+export function cx(...parts: (string | false | null | undefined)[]): string {
+  return parts.filter(Boolean).join(" ");
+}
+
+export function Card({ children, className, label }: { children: ReactNode; className?: string; label?: string }) {
   return (
-    <div className={`rounded-xl border border-ink-700 bg-ink-800/60 backdrop-blur-sm shadow-lg shadow-black/20 ${className}`}>
+    <section aria-label={label} className={cx("flex min-w-0 flex-col gap-3 rounded-[22px] border border-card-border bg-card p-5", className)}>
       {children}
+    </section>
+  );
+}
+
+export function CardHeader({ title, subtitle, right }: { title: ReactNode; subtitle?: ReactNode; right?: ReactNode }) {
+  return (
+    <div className="flex flex-wrap items-start justify-between gap-3">
+      <div className="flex min-w-0 flex-col gap-1">
+        <h2 className="text-[20px] font-medium tracking-tight">{title}</h2>
+        {subtitle && <p className="text-[13px] text-muted">{subtitle}</p>}
+      </div>
+      {right && <div className="flex flex-wrap items-center gap-2">{right}</div>}
     </div>
   );
 }
 
-export function Button({
-  variant = 'primary',
-  className = '',
-  ...props
-}: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: 'primary' | 'secondary' | 'ghost' | 'danger' }) {
-  const base = 'inline-flex items-center justify-center gap-2 rounded-lg px-4 py-2 text-sm font-medium transition-colors disabled:opacity-40 disabled:cursor-not-allowed';
-  const variants: Record<string, string> = {
-    primary: 'bg-gold-400 text-ink-950 hover:bg-gold-300 font-semibold',
-    secondary: 'bg-ink-700 text-mist-100 hover:bg-ink-600 border border-ink-600',
-    ghost: 'text-mist-300 hover:text-mist-100 hover:bg-ink-700',
-    danger: 'bg-loss-400/10 text-loss-400 border border-loss-400/30 hover:bg-loss-400/20',
+type Tone = "up" | "down" | "neutral" | "warn";
+const toneClass: Record<Tone, string> = { up: "text-profit", down: "text-loss", neutral: "text-muted", warn: "text-warn" };
+
+export function Kpi({ label, value, delta, tone = "neutral", highlight }: { label: string; value: ReactNode; delta?: ReactNode; tone?: Tone; highlight?: boolean }) {
+  return (
+    <div
+      className={cx(
+        "flex min-h-[108px] flex-col justify-between gap-3.5 rounded-[18px] px-[18px] py-4",
+        highlight ? "bg-accent text-accent-ink" : "border border-card-border bg-card",
+      )}
+    >
+      <span className={cx("text-[13px]", highlight ? "opacity-80" : "text-muted")}>{label}</span>
+      <div className="flex items-end justify-between gap-1.5">
+        <span className="text-[30px] leading-none tracking-tight">{value}</span>
+        {delta && <span className={cx("whitespace-nowrap text-[12.5px]", highlight ? "font-semibold" : toneClass[tone])}>{delta}</span>}
+      </div>
+    </div>
+  );
+}
+
+export type PillTone = "sell" | "buy" | "hold" | "loss" | "ok" | "warn";
+const dotClass: Record<PillTone, string> = {
+  sell: "bg-sell",
+  buy: "bg-buy",
+  hold: "bg-faint",
+  loss: "bg-loss",
+  ok: "bg-profit",
+  warn: "bg-warn",
+};
+
+export function StatusPill({ tone, children }: { tone: PillTone; children: ReactNode }) {
+  return (
+    <span className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full bg-inset px-2.5 py-[3px] text-xs font-medium">
+      <span className={cx("size-1.5 rounded-full", dotClass[tone])} />
+      {children}
+    </span>
+  );
+}
+
+export function TypeTag({ type }: { type: "buy" | "sell" }) {
+  return (
+    <span
+      className={cx(
+        "inline-block w-11 rounded-md py-[3px] text-center text-[11px] font-bold tracking-wider",
+        type === "buy" ? "bg-buy-tint text-buy-ink" : "bg-sell-tint text-sell-ink",
+      )}
+    >
+      {type === "buy" ? "BUY" : "SELL"}
+    </span>
+  );
+}
+
+export function AccentChip({ children }: { children: ReactNode }) {
+  return <span className="whitespace-nowrap rounded-full bg-accent px-2.5 py-[3px] text-xs font-semibold text-accent-ink">{children}</span>;
+}
+
+type BtnVariant = "primary" | "accent" | "outline" | "ghost" | "danger";
+export function btn(variant: BtnVariant = "outline", size: "md" | "sm" = "md"): string {
+  const base = "inline-flex items-center justify-center gap-1.5 rounded-full font-semibold whitespace-nowrap disabled:opacity-60 cursor-pointer";
+  const sizes = { md: "min-h-[42px] px-4 text-[13.5px]", sm: "min-h-[34px] px-3.5 text-[13px]" };
+  const variants: Record<BtnVariant, string> = {
+    primary: "bg-primary text-primary-ink",
+    accent: "bg-accent text-accent-ink",
+    outline: "border border-line-strong bg-card text-text font-medium",
+    ghost: "text-muted font-medium hover:text-text",
+    danger: "border border-loss/50 bg-card text-loss font-medium",
   };
-  return <button className={`${base} ${variants[variant]} ${className}`} {...props} />;
+  return cx(base, sizes[size], variants[variant]);
 }
 
-export function Input(props: InputHTMLAttributes<HTMLInputElement>) {
+export function Segmented({ label, options }: { label: string; options: { label: string; href: string; active: boolean }[] }) {
   return (
-    <input
-      {...props}
-      className={`w-full rounded-lg border border-ink-600 bg-ink-900 px-3 py-2 text-sm text-mist-100 placeholder:text-mist-400 focus:border-gold-400 focus:outline-none ${props.className ?? ''}`}
-    />
+    <nav aria-label={label} className="flex rounded-full bg-inset p-[3px]">
+      {options.map((o) => (
+        <Link
+          key={o.href}
+          href={o.href}
+          aria-current={o.active ? "true" : undefined}
+          scroll={false}
+          className={cx(
+            "flex min-h-[34px] items-center rounded-full px-3 text-[13px]",
+            o.active ? "bg-primary font-semibold text-primary-ink" : "font-medium text-muted hover:text-text",
+          )}
+        >
+          {o.label}
+        </Link>
+      ))}
+    </nav>
   );
 }
 
-export function Select(props: SelectHTMLAttributes<HTMLSelectElement>) {
+export function EmptyState({ title, body, action }: { title: string; body: string; action?: ReactNode }) {
   return (
-    <select
-      {...props}
-      className={`w-full rounded-lg border border-ink-600 bg-ink-900 px-3 py-2 text-sm text-mist-100 focus:border-gold-400 focus:outline-none ${props.className ?? ''}`}
-    />
-  );
-}
-
-export function Label({ children }: { children: ReactNode }) {
-  return <label className="mb-1.5 block text-xs font-medium uppercase tracking-wide text-mist-400">{children}</label>;
-}
-
-export function Badge({ children, tone = 'neutral' }: { children: ReactNode; tone?: 'neutral' | 'buy' | 'sell' | 'profit' | 'loss' }) {
-  const tones: Record<string, string> = {
-    neutral: 'bg-ink-700 text-mist-300',
-    buy: 'bg-teal-400/10 text-teal-400 border border-teal-400/30',
-    sell: 'bg-gold-400/10 text-gold-400 border border-gold-400/30',
-    profit: 'bg-profit-400/10 text-profit-400 border border-profit-400/30',
-    loss: 'bg-loss-400/10 text-loss-400 border border-loss-400/30',
-  };
-  return <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium ${tones[tone]}`}>{children}</span>;
-}
-
-export function MinSlider({
-  label, min, max, value, onChange, format,
-}: {
-  label: string; min: number; max: number; value: number; onChange: (v: number) => void; format?: (v: number) => string;
-}) {
-  const fmt = format ?? ((v: number) => v.toLocaleString());
-  return (
-    <div>
-      <div className="mb-1.5 flex items-center justify-between">
-        <span className="text-xs font-medium uppercase tracking-wide text-mist-400">{label}</span>
-        <span className="font-mono-num text-xs font-semibold text-gold-400">{fmt(value)}</span>
-      </div>
-      <input
-        type="range"
-        min={min}
-        max={max}
-        value={value}
-        onChange={(e) => onChange(Number(e.target.value))}
-        className="h-1.5 w-full cursor-pointer appearance-none rounded-full bg-ink-600 accent-gold-400"
-      />
-      <div className="mt-1 flex justify-between font-mono-num text-[10px] text-mist-400/70">
-        <span>{fmt(min)}</span>
-        <span>{fmt(max)}</span>
-      </div>
+    <div className="flex flex-col items-center gap-3 rounded-[22px] border border-dashed border-line-strong bg-card px-6 py-12 text-center">
+      <h2 className="text-[20px] font-medium">{title}</h2>
+      <p className="max-w-[460px] text-[14px] leading-relaxed text-muted">{body}</p>
+      {action}
     </div>
   );
 }
 
-export function Pagination({
-  page, pageSize, totalItems, onPageChange, onPageSizeChange, itemLabel = 'entries', pageSizeOptions = [10, 25, 50, 100],
-}: {
-  page: number;
-  pageSize: number;
-  totalItems: number;
-  onPageChange: (p: number) => void;
-  onPageSizeChange: (s: number) => void;
-  itemLabel?: string;
-  pageSizeOptions?: number[];
-}) {
-  const totalPages = Math.max(1, Math.ceil(totalItems / pageSize));
-  const start = totalItems === 0 ? 0 : (page - 1) * pageSize + 1;
-  const end = Math.min(page * pageSize, totalItems);
+export function Field({ label, children, hint }: { label: string; children: ReactNode; hint?: string }) {
   return (
-    <div className="flex flex-wrap items-center justify-between gap-3 border-t border-ink-700 pt-3 text-sm text-mist-400">
-      <div className="flex items-center gap-2">
-        <span>Show</span>
-        <select
-          value={pageSize}
-          onChange={(e) => onPageSizeChange(Number(e.target.value))}
-          className="rounded-lg border border-ink-600 bg-ink-900 px-2 py-1 text-xs text-mist-100 focus:border-gold-400 focus:outline-none"
-        >
-          {pageSizeOptions.map((n) => (
-            <option key={n} value={n}>{n}</option>
-          ))}
-        </select>
-        <span>{itemLabel}</span>
-      </div>
-      <span className="font-mono-num text-xs">Showing {start} to {end} of {totalItems}</span>
-      <div className="flex items-center gap-1">
-        <button
-          onClick={() => onPageChange(Math.max(1, page - 1))}
-          disabled={page <= 1}
-          className="rounded-lg px-2 py-1 text-xs text-mist-300 hover:bg-ink-700 disabled:opacity-30"
-        >
-          Prev
-        </button>
-        <span className="px-2 text-xs font-mono-num">{page} / {totalPages}</span>
-        <button
-          onClick={() => onPageChange(Math.min(totalPages, page + 1))}
-          disabled={page >= totalPages}
-          className="rounded-lg px-2 py-1 text-xs text-mist-300 hover:bg-ink-700 disabled:opacity-30"
-        >
-          Next
-        </button>
-      </div>
-    </div>
+    <label className="flex min-w-0 flex-col gap-1.5 text-[12.5px] text-muted">
+      {label}
+      {children}
+      {hint && <span className="text-[12px] text-faint">{hint}</span>}
+    </label>
   );
 }
 
-export function EmptyState({ title, body }: { title: string; body: string }) {
-  return (
-    <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-ink-600 py-16 text-center">
-      <p className="font-display text-lg text-mist-100">{title}</p>
-      <p className="mt-1 max-w-sm text-sm text-mist-400">{body}</p>
-    </div>
-  );
-}
+export const inputClass =
+  "h-[42px] w-full rounded-xl border border-line-strong bg-inset px-3 text-[14px] text-text placeholder:text-faint disabled:opacity-60";

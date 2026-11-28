@@ -1,0 +1,165 @@
+@import "tailwindcss";
+
+/*
+ * Theme tokens. Light = "Greenback", dark = "Midnight" (see design canvas).
+ * next-themes sets data-theme="light" | "dark" on <html>; default follows the OS.
+ */
+:root,
+[data-theme="light"] {
+  --bg: #e7e7e2;
+  --surface: #f3f3ef;
+  --card: #ffffff;
+  --card-border: transparent;
+  --inset: #f3f3ef;
+  --line: #edede8;
+  --line-strong: #dcdcd5;
+  --text: #141414;
+  --muted: #6a6a63;
+  --faint: #707069;
+  --accent: #dcf36a;
+  --accent-ink: #1e2a05;
+  --primary: #141414;
+  --primary-ink: #ffffff;
+  --buy: #6a55d8;
+  --buy-tint: #ece8ff;
+  --buy-ink: #4b3aa8;
+  --sell: #7fa300;
+  --sell-tint: #eef7c8;
+  --sell-ink: #3a4d06;
+  --profit: #2f7d1e;
+  --loss: #b4440c;
+  --loss-tint: #fdebdd;
+  --warn: #8a5a00;
+  --ok-tint: #e3f3d9;
+  --ok-ink: #24611a;
+  --chart-line: #141414;
+  --chart-fill: #dcf36a;
+  --chart-prev: #a3a39b;
+  --bar-muted: #e2e2dc;
+  --app-font-sans: var(--font-inter-tight), system-ui, sans-serif;
+  --app-font-mono: var(--font-geist-mono), ui-monospace, monospace;
+  --hero-bg:
+    linear-gradient(90deg, rgba(6, 18, 6, 0.84) 0%, rgba(6, 18, 6, 0.4) 50%, rgba(6, 18, 6, 0.02) 80%),
+    repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.1) 0px, rgba(255, 255, 255, 0) 4px, rgba(0, 0, 0, 0.28) 10px, rgba(255, 255, 255, 0.05) 13px),
+    radial-gradient(70% 140% at 74% 24%, #e4f07a 0%, #9cc23f 28%, #4c7a22 55%, #17320f 82%, #0b1a08 100%);
+  --hero-chip: rgba(6, 14, 5, 0.72);
+  --hero-dot: #9be15d;
+  color-scheme: light;
+}
+
+[data-theme="dark"] {
+  --bg: #0c0b0a;
+  --surface: #141311;
+  --card: #1c1a17;
+  --card-border: #2b2824;
+  --inset: #24211d;
+  --line: #2b2824;
+  --line-strong: #3a362f;
+  --text: #f2eee6;
+  --muted: #a8a196;
+  --faint: #8c857a;
+  --accent: #f2c14e;
+  --accent-ink: #2a1e04;
+  --primary: #f2c14e;
+  --primary-ink: #2a1e04;
+  --buy: #b79cff;
+  --buy-tint: rgba(183, 156, 255, 0.16);
+  --buy-ink: #cdbbff;
+  --sell: #f2c14e;
+  --sell-tint: rgba(242, 193, 78, 0.16);
+  --sell-ink: #f7d785;
+  --profit: #7ee2a8;
+  --loss: #ff9f6b;
+  --loss-tint: rgba(255, 159, 107, 0.14);
+  --warn: #f7d785;
+  --ok-tint: rgba(126, 226, 168, 0.12);
+  --ok-ink: #9eebc0;
+  --chart-line: #f2c14e;
+  --chart-fill: #f2c14e;
+  --chart-prev: #6f685d;
+  --bar-muted: #3a362f;
+  --app-font-sans: var(--font-instrument-sans), system-ui, sans-serif;
+  --app-font-mono: var(--font-jetbrains-mono), ui-monospace, monospace;
+  --hero-bg:
+    linear-gradient(90deg, rgba(14, 9, 3, 0.9) 0%, rgba(14, 9, 3, 0.45) 50%, rgba(14, 9, 3, 0.04) 80%),
+    repeating-linear-gradient(90deg, rgba(255, 240, 200, 0.1) 0px, rgba(255, 240, 200, 0) 4px, rgba(0, 0, 0, 0.32) 10px, rgba(255, 240, 200, 0.05) 13px),
+    radial-gradient(70% 140% at 74% 22%, #ffe29a 0%, #f2b544 24%, #b26b12 50%, #4a2706 78%, #140a02 100%);
+  --hero-chip: rgba(12, 8, 3, 0.74);
+  --hero-dot: #7ee2a8;
+  color-scheme: dark;
+}
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-card: var(--card);
+  --color-card-border: var(--card-border);
+  --color-inset: var(--inset);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-text: var(--text);
+  --color-muted: var(--muted);
+  --color-faint: var(--faint);
+  --color-accent: var(--accent);
+  --color-accent-ink: var(--accent-ink);
+  --color-primary: var(--primary);
+  --color-primary-ink: var(--primary-ink);
+  --color-buy: var(--buy);
+  --color-buy-tint: var(--buy-tint);
+  --color-buy-ink: var(--buy-ink);
+  --color-sell: var(--sell);
+  --color-sell-tint: var(--sell-tint);
+  --color-sell-ink: var(--sell-ink);
+  --color-profit: var(--profit);
+  --color-loss: var(--loss);
+  --color-loss-tint: var(--loss-tint);
+  --color-warn: var(--warn);
+  --color-ok-tint: var(--ok-tint);
+  --color-ok-ink: var(--ok-ink);
+  --color-bar-muted: var(--bar-muted);
+  --font-sans: var(--app-font-sans);
+  --font-mono: var(--app-font-mono);
+}
+
+html,
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--app-font-sans);
+}
+
+.hero {
+  background: var(--hero-bg);
+}
+
+.glass-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 999px;
+  color: #fff;
+  background: rgba(255, 255, 255, 0.14);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  backdrop-filter: blur(10px);
+}
+
+.num {
+  font-family: var(--app-font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
