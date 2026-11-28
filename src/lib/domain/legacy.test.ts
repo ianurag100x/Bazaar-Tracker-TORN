@@ -30,10 +30,21 @@ describe("mapLegacyBackup", () => {
     expect(mapLegacyBackup(backup).taxRate).toBe(0.01);
   });
 
-  it("shifts only pasted-log rows by shiftHours to fix old local-time parsing", () => {
-    const r = mapLegacyBackup(backup, { shiftHours: 5 });
-    expect(r.transactions[0].occurredAt).toBe("2026-07-14T02:31:29.000Z");
-    expect(r.transactions[2].occurredAt).toBe("2026-11-02T10:00:00.000Z");
+  it("turns v1's local-time reading of a Torn log line back into Torn City Time", () => {
+    // v1 parsed "21:31:29 - 13/07/26" with the browser's local time zone.
+    const ny = { ...backup, transactions: [{ ...backup.transactions[0], timestamp: Date.parse("2026-07-14T01:31:29Z") }] }; // New York, EDT (UTC−4)
+    expect(mapLegacyBackup(ny, { timeZone: "America/New_York" }).transactions[0].occurredAt).toBe("2026-07-13T21:31:29.000Z");
+    const ist = { ...backup, transactions: [{ ...backup.transactions[0], timestamp: Date.parse("2026-07-13T16:01:29Z") }] }; // India, UTC+5:30
+    expect(mapLegacyBackup(ist, { timeZone: "Asia/Kolkata" }).transactions[0].occurredAt).toBe("2026-07-13T21:31:29.000Z");
+  });
+
+  it("leaves manual rows and UTC alone", () => {
+    expect(mapLegacyBackup(backup, { timeZone: "America/New_York" }).transactions[2].occurredAt).toBe("2026-11-02T10:00:00.000Z");
+    expect(mapLegacyBackup(backup, { timeZone: "UTC" }).transactions[0].occurredAt).toBe("2026-07-13T21:31:29.000Z");
+  });
+
+  it("rejects an unknown time zone", () => {
+    expect(() => mapLegacyBackup(backup, { timeZone: "Mars/Olympus" })).toThrow("Unknown time zone");
   });
 
   it("rejects non-backup json", () => {

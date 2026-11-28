@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { requireUser } from "@/lib/auth";
 import { encryptKey } from "@/lib/crypto";
-import { mapLegacyBackup } from "@/lib/domain/legacy";
+import { isValidTimeZone, mapLegacyBackup } from "@/lib/domain/legacy";
 import { parseLog } from "@/lib/domain/parser";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
@@ -124,10 +124,11 @@ export async function importLegacy(_prev: ActionState, fd: FormData): Promise<Ac
   const user = await requireUser();
   const file = fd.get("file");
   if (!(file instanceof File) || file.size === 0) return { ok: false, message: "Choose the backup .json file first." };
-  const shiftHours = Math.max(-14, Math.min(14, Number(fd.get("shiftHours") ?? 0) || 0));
+  const timeZone = String(fd.get("timeZone") ?? "UTC").trim() || "UTC";
+  if (!isValidTimeZone(timeZone)) return { ok: false, message: `"${timeZone}" isn't a time zone. Pick one from the list, e.g. Asia/Kolkata or America/New_York.` };
   let mapped;
   try {
-    mapped = mapLegacyBackup(JSON.parse(await file.text()), { shiftHours });
+    mapped = mapLegacyBackup(JSON.parse(await file.text()), { timeZone });
   } catch (err) {
     return { ok: false, message: err instanceof SyntaxError ? "That file isn't valid JSON." : err instanceof Error ? err.message : "Couldn't read the backup." };
   }

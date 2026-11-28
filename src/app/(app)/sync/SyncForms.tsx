@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState, useState } from "react";
+import { useActionState, useState, useSyncExternalStore } from "react";
 import { btn, Field, inputClass, TypeTag, cx } from "@/components/ui";
 import type { ActionState } from "@/lib/validation";
 import { importLegacy, importPaste, previewPaste, saveTornKey, type PastePreview } from "./actions";
@@ -101,23 +101,33 @@ export function PasteImport() {
   );
 }
 
+let ZONES_CACHE: string[] | null = null;
+const EMPTY: string[] = [];
+const subscribeNoop = () => () => {};
+const deviceZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+const allZones = (): string[] => {
+  const intl = Intl as unknown as { supportedValuesOf?: (k: string) => string[] };
+  return intl.supportedValuesOf ? intl.supportedValuesOf("timeZone") : [];
+};
+
 export function LegacyImport() {
   const [state, action, pending] = useActionState(importLegacy, idle);
+  const zone = useSyncExternalStore(subscribeNoop, deviceZone, () => "");
+  const zones = useSyncExternalStore(subscribeNoop, () => ZONES_CACHE ?? (ZONES_CACHE = ["UTC", ...allZones()]), () => EMPTY);
   return (
     <form action={action} className="flex flex-col gap-3">
       <div className="flex flex-wrap items-end gap-3">
         <Field label="Backup file (.json)">
           <input name="file" type="file" accept="application/json,.json" required className="text-[13px] file:mr-3 file:rounded-full file:border-0 file:bg-inset file:px-3.5 file:py-2 file:text-text" />
         </Field>
-        <Field label="Fix old times" hint="The old tracker read Torn times in your computer's time zone. If yours was UTC−5, choose +5.">
-          <select name="shiftHours" defaultValue="0" className={`${inputClass} w-40`}>
-            {Array.from({ length: 29 }, (_, i) => i - 14).map((h) => (
-              <option key={h} value={h}>
-                {h === 0 ? "No change" : `${h > 0 ? "+" : ""}${h} hours`}
-              </option>
-            ))}
-          </select>
+        <Field label="Old tracker's time zone" hint="The old app read Torn times in your computer's time zone. Pick the zone it ran in (usually this device's); choose UTC to keep times as they are.">
+          <input key={zone} name="timeZone" list="tz-list" defaultValue={zone} required className={`${inputClass} w-60`} />
         </Field>
+        <datalist id="tz-list">
+          {zones.map((z) => (
+            <option key={z} value={z} />
+          ))}
+        </datalist>
       </div>
       <button type="submit" disabled={pending} className={cx(btn("primary"), "self-start")}>
         {pending ? "Importing…" : "Import old tracker backup"}

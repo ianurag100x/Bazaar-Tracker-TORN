@@ -43,15 +43,39 @@ export type LegacyImport = {
 const FEES_NOTE = /\$([\d,]+) fees deducted/;
 
 /**
+ * v1 read a Torn wall-clock time (which is UTC) as if it were local time in `timeZone`, so it
+ * stored `utc − offset`. Add the zone's offset at that instant back (DST and :30/:45 zones safe).
+ */
+export function localReadingToTct(epochMs: number, timeZone: string): number {
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat("en-US", { timeZone, hourCycle: "h23", year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric", second: "numeric" })
+      .formatToParts(new Date(epochMs))
+      .map((p) => [p.type, p.value]),
+  );
+  const wall = Date.UTC(Number(parts.year), Number(parts.month) - 1, Number(parts.day), Number(parts.hour), Number(parts.minute), Number(parts.second));
+  return epochMs + (wall - Math.floor(epochMs / 1000) * 1000);
+}
+
+export function isValidTimeZone(tz: string): boolean {
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: tz });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Map a v1 JSON backup (Settings → Export JSON backup in the old app) to v2 rows.
  * Original UUIDs are kept so re-importing the same file never duplicates.
- * `shiftHours` corrects pasted-log rows (v1 source "import") that v1 parsed in the
- * browser's local time instead of Torn City Time (UTC).
+ * `timeZone` (IANA, e.g. "Asia/Kolkata") is the zone the old app ran in: pasted-log rows
+ * (v1 source "import") are converted back to Torn City Time. Omit or "UTC" = no change.
  */
-export function mapLegacyBackup(json: unknown, opts: { shiftHours?: number } = {}): LegacyImport {
+export function mapLegacyBackup(json: unknown, opts: { timeZone?: string } = {}): LegacyImport {
   const parsed = backupSchema.safeParse(json);
   if (!parsed.success) throw new Error("Not a Bazaar Flip v1 backup");
-  const shiftMs = (opts.shiftHours ?? 0) * 3_600_000;
+  const tz = opts.timeZone && opts.timeZone !== "UTC" ? opts.timeZone : null;
+  if (tz && !isValidTimeZone(tz)) throw new Error(`Unknown time zone "${tz}"`);
 
   let skipped = 0;
   const transactions: LegacyImport["transactions"] = [];
@@ -62,7 +86,7 @@ export function mapLegacyBackup(json: unknown, opts: { shiftHours?: number } = {
       continue;
     }
     const t = r.data;
-    const shifted = t.source === "import" ? t.timestamp + shiftMs : t.timestamp;
+    const shifted = t.source === "import" && tz ? localReadingToTct(t.timestamp, tz) : t.timestamp;
     const feesMatch = t.note?.match(FEES_NOTE);
     const base = {
       itemName: t.itemName.trim(),
