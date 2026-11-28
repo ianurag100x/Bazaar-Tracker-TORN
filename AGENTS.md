@@ -19,7 +19,7 @@ This is a private Torn City trade ledger: Next.js 16 on Vercel, with Supabase fo
 1. **Update `HANDOVER.md` in the same commit as your change.** Add a Changelog line, and update any section your change touches: features, data model, env vars, decisions, gaps. This file is how the next agent learns what you did.
 2. **Business logic goes in `src/lib/domain` as pure functions, written test-first** (Vitest, `*.test.ts` next to the code). Pages and actions stay thin.
 3. **Every write is a server action that validates with zod** (`src/lib/validation.ts`) and runs as the user (`createClient()` from `src/lib/supabase/server.ts`), so RLS applies. Return `{ ok, message }`; never throw at the user.
-4. **The service role is only for these four callers.** Use `createAdminClient()`, and don't add a new one without writing it into HANDOVER → Architecture.
+4. **The service role is only for these four callers.** Use `createAdminClient()`, and don't add a new one without writing it into HANDOVER → Architecture. Configure it with Supabase's new secret key (`SUPABASE_SECRET_KEY`, `sb_secret_…`); the browser-safe key is `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` (`sb_publishable_…`). Legacy anon / service_role keys are only a fallback, deprecated in early 2027 (see `src/lib/env.ts`).
    - the sync job
    - saving a Torn key
    - owner invites and the member list

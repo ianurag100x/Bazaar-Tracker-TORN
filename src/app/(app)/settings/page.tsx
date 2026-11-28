@@ -63,7 +63,7 @@ export default async function SettingsPage() {
             <>
               <InviteForm />
               {people === null ? (
-                <p className="text-[13px] text-warn">Add SUPABASE_SERVICE_ROLE_KEY to send invites and list members.</p>
+                <p className="text-[13px] text-warn">Add SUPABASE_SECRET_KEY (sb_secret_…) to send invites and list members.</p>
               ) : (
                 <div className="flex flex-col">
                   {people.map((p) => (
