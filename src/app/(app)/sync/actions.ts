@@ -156,7 +156,6 @@ export async function importLegacy(_prev: ActionState, fd: FormData): Promise<Ac
   revalidatePath("/", "layout");
   const extra = [
     mapped.transactions.length > inserted ? `${mapped.transactions.length - inserted} already here` : null,
-    mapped.duplicates ? `${mapped.duplicates} duplicate rows in the file skipped` : null,
     mapped.skipped ? `${mapped.skipped} unreadable rows skipped` : null,
   ].filter(Boolean);
   return { ok: true, message: `Imported ${inserted} trades, ${mapped.income.length} income entries and ${mapped.categories.length} categories${extra.length ? ` (${extra.join(", ")})` : ""}.` };

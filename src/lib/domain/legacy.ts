@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { dedupeKey } from "./dedupe";
+import { dedupeKey, suffixDuplicateKeys } from "./dedupe";
 import { itemKey } from "./itemKey";
 import type { DraftTrade } from "./types";
 
@@ -38,8 +38,6 @@ export type LegacyImport = {
   taxRate: number;
   /** Rows that failed validation (kept out of the import). */
   skipped: number;
-  /** Rows dropped because an earlier row in the file is the same trade (same dedupe key). */
-  duplicates: number;
 };
 
 const FEES_NOTE = /\$([\d,]+) fees deducted/;
@@ -56,8 +54,6 @@ export function mapLegacyBackup(json: unknown, opts: { shiftHours?: number } = {
   const shiftMs = (opts.shiftHours ?? 0) * 3_600_000;
 
   let skipped = 0;
-  let duplicates = 0;
-  const seen = new Set<string>();
   const transactions: LegacyImport["transactions"] = [];
   for (const row of parsed.data.transactions) {
     const r = txSchema.safeParse(row);
@@ -82,13 +78,7 @@ export function mapLegacyBackup(json: unknown, opts: { shiftHours?: number } = {
       tornItemId: null,
       fees: feesMatch ? Number(feesMatch[1].replace(/,/g, "")) : 0,
     };
-    const key = dedupeKey(base);
-    if (seen.has(key)) {
-      duplicates++;
-      continue;
-    }
-    seen.add(key);
-    transactions.push({ ...base, id: t.id, dedupeKey: key });
+    transactions.push({ ...base, id: t.id, dedupeKey: dedupeKey(base) });
   }
 
   const categories: LegacyImport["categories"] = [];
@@ -117,5 +107,6 @@ export function mapLegacyBackup(json: unknown, opts: { shiftHours?: number } = {
     });
   }
 
-  return { transactions, categories, income, taxRate: parsed.data.settings?.bazaarTaxRate ?? 0, skipped, duplicates };
+  // Identical rows are kept (numbered keys), never silently dropped.
+  return { transactions: suffixDuplicateKeys(transactions), categories, income, taxRate: parsed.data.settings?.bazaarTaxRate ?? 0, skipped };
 }

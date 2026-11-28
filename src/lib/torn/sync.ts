@@ -1,5 +1,6 @@
 import "server-only";
 import { decryptKey } from "@/lib/crypto";
+import { suffixDuplicateKeys } from "@/lib/domain/dedupe";
 import { itemKey } from "@/lib/domain/itemKey";
 import { mapTornLog, pickTradeLogTypes, type TradeLogType } from "@/lib/domain/tornLog";
 import type { DraftTrade } from "@/lib/domain/types";
@@ -194,7 +195,9 @@ export async function syncUser(userId: string, admin: AdminClient): Promise<Sync
       else review.push({ user_id: userId, source: "torn_api", external_id: String(e.id), raw: e as unknown as Json, reason: m.reason });
     }
 
-    const inserted = await insertDrafts(admin, userId, drafts.map(toRow));
+    // Stable order so identical same-second trades get the same #n as their pasted copies.
+    drafts.sort((a, b) => a.occurredAt.localeCompare(b.occurredAt) || (a.tornLogId ?? "").localeCompare(b.tornLogId ?? ""));
+    const inserted = await insertDrafts(admin, userId, suffixDuplicateKeys(drafts).map(toRow));
     if (review.length) await admin.from("sync_review").upsert(review, { onConflict: "user_id,external_id", ignoreDuplicates: true });
     await snapshotPrices(admin, userId);
     await evaluateAlerts(admin, userId);

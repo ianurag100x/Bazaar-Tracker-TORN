@@ -67,7 +67,10 @@ export function mapTornLog(
   if (quantity === undefined || quantity <= 0) return { ok: false, reason: "Missing quantity" };
   if (unit === undefined && explicitTotal === undefined) return { ok: false, reason: "Missing price" };
 
-  const totalPrice = explicitTotal ?? quantity * (unit as number) - fees;
+  // If Torn's total equals qty × unit (gross) and a fee is listed, the fee hasn't been taken off
+  // yet. Pasted logs show the net total, so subtract it to match (same profit, same dedupe key).
+  const isGross = explicitTotal !== undefined && unit !== undefined && fees > 0 && Math.abs(explicitTotal - quantity * unit) < 0.5;
+  const totalPrice = explicitTotal === undefined ? quantity * (unit as number) - fees : isGross ? explicitTotal - fees : explicitTotal;
   const cp = first(data, ["seller", "buyer", "seller_id", "buyer_id", "player"]);
   const occurredAt = new Date(entry.timestamp * 1000).toISOString();
   const base = {

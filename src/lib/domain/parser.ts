@@ -1,4 +1,4 @@
-import { dedupeKey } from "./dedupe";
+import { dedupeKey, suffixDuplicateKeys } from "./dedupe";
 import { itemKey } from "./itemKey";
 import type { DraftTrade, TradeType } from "./types";
 
@@ -75,7 +75,7 @@ export function parseLog(text: string, _now: Date): ParsedLine[] {
       .map((l) => l.trim())
       .filter(Boolean),
   );
-  return lines.map((raw, i) => {
+  return numberRepeats(lines.map((raw, i): ParsedLine => {
     const m = raw.match(TORN_RE);
     if (!m) return { line: i + 1, raw, ok: false as const, reason: "Not a Torn trade log line — fix it or add the trade by hand" };
     const [, hh, mi, ss, dd, mm, yy, action, qtyStr, item, counterparty, , totalStr, feesStr] = m;
@@ -97,7 +97,15 @@ export function parseLog(text: string, _now: Date): ParsedLine[] {
         note: fees ? `$${fees.toLocaleString("en-US")} fees deducted` : null,
       }),
     };
-  });
+  }));
+}
+
+/** Give repeated identical trades distinct dedupe keys (see suffixDuplicateKeys). */
+function numberRepeats(rows: ParsedLine[]): ParsedLine[] {
+  const okRows = rows.filter((r): r is Extract<ParsedLine, { ok: true }> => r.ok);
+  const numbered = suffixDuplicateKeys(okRows.map((r) => r.trade));
+  const byRow = new Map(okRows.map((r, i) => [r, numbered[i]]));
+  return rows.map((r) => (r.ok ? { ...r, trade: byRow.get(r) ?? r.trade } : r));
 }
 
 /** Split a CSV/TSV line, honouring double-quoted fields. */
@@ -127,7 +135,7 @@ export function parseCsv(text: string, mapping: ColumnMapping, now: Date): Parse
   const lines = text.split(/\r?\n/).filter((l) => l.trim());
   const delimiter = (lines[0] ?? "").includes("\t") ? "\t" : ",";
   const rows = (mapping.hasHeader ? lines.slice(1) : lines).map((l) => splitRow(l, delimiter));
-  return rows.map((cols, i) => {
+  return numberRepeats(rows.map((cols, i): ParsedLine => {
     const raw = cols.join(" | ");
     const line = i + 1;
     const itemName = cols[mapping.item] ?? "";
@@ -150,5 +158,5 @@ export function parseCsv(text: string, mapping: ColumnMapping, now: Date): Parse
       ok: true as const,
       trade: draft({ itemName, type, quantity, totalPrice: mapping.priceIsTotal ? price : price * quantity, occurredAt, counterparty }),
     };
-  });
+  }));
 }

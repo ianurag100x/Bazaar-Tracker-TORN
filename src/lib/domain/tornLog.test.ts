@@ -47,6 +47,27 @@ describe("mapTornLog", () => {
     expect(r.ok && r.trade).toMatchObject({ quantity: 6, totalPrice: 6 * 5640 - 964, fees: 964 });
   });
 
+  it("subtracts the fee when the explicit total is gross, so it matches the pasted net line", () => {
+    const sell = { type: "sell" as const, venue: "market" as const };
+    const r = mapTornLog(
+      { id: "f1", timestamp: at("2025-05-04T17:22:30Z"), details: { id: 4, title: "Item market sell", category: "Item market" }, data: { items: [{ id: 11, qty: 11 }], cost_each: 5786, cost_total: 63646, fee: 1910 } },
+      sell,
+      { 11: "Card Skimmer" },
+    );
+    const [p] = parseLog("17:22:30 - 04/05/25 You sold 11x Card Skimmer on the item market to Rigger69 at $5,786 each for a total of $61,736 after $1,910 in fees", new Date());
+    expect(r.ok && r.trade).toMatchObject({ totalPrice: 61736, fees: 1910 });
+    if (r.ok && p.ok) expect(r.trade.dedupeKey).toBe(p.trade.dedupeKey);
+  });
+
+  it("keeps an explicit total that is already net of the fee", () => {
+    const r = mapTornLog(
+      { id: "f2", timestamp: at("2025-05-04T17:22:30Z"), details: { id: 4, title: "Item market sell", category: "Item market" }, data: { item: 11, quantity: 11, cost_each: 5786, cost_total: 61736, fee: 1910 } },
+      { type: "sell", venue: "market" },
+      { 11: "Card Skimmer" },
+    );
+    expect(r.ok && r.trade.totalPrice).toBe(61736);
+  });
+
   it("returns ok:false when quantity or price is missing", () => {
     const r = mapTornLog({ id: "x2", timestamp: at("2026-11-28T00:00:00Z"), details, data: { item: 206 } }, { type: "buy", venue: "bazaar" }, { 206: "Xanax" });
     expect(r.ok).toBe(false);
