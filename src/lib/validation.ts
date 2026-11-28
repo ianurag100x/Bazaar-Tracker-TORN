@@ -58,6 +58,55 @@ export const tradeFormSchema = z
 
 export type TradeInput = z.output<typeof tradeFormSchema>;
 
+/** "$50,000,000" → 50000000 ; "" → null */
+const moneyOrNull = z
+  .string()
+  .optional()
+  .transform((v, ctx) => {
+    const s = (v ?? "").replace(/[$,\s]/g, "");
+    if (s === "") return null;
+    const n = Number(s);
+    if (!Number.isFinite(n) || n < 0) {
+      ctx.addIssue({ code: "custom", message: "Enter a positive amount" });
+      return z.NEVER;
+    }
+    return n;
+  });
+
+export const settingsSchema = z.object({
+  displayName: optionalText(40).transform((v) => v),
+  tornName: optionalText(40),
+  taxPct: z.coerce.number({ error: "Tax rate must be a number" }).min(0, "Tax rate can't be negative").lt(100, "Tax rate must be below 100%"),
+  monthlyGoal: moneyOrNull,
+}).transform((v) => ({
+  displayName: v.displayName,
+  tornName: v.tornName,
+  taxRate: Math.round(v.taxPct * 1e6) / 1e8,
+  monthlyGoal: v.monthlyGoal,
+}));
+
+export const incomeFormSchema = z.object({
+  amount: z
+    .string()
+    .transform((v) => Number(v.replace(/[$,\s]/g, "")))
+    .pipe(z.number({ error: "Amount must be a number" }).positive("Amount must be more than 0").max(1e13)),
+  source: z.string().trim().min(1, "Say where it came from").max(80),
+  categoryId: z
+    .string()
+    .optional()
+    .transform((v) => (v ? v : null))
+    .pipe(z.uuid().nullable()),
+  note: optionalText(300),
+  occurredAt: z.string().transform((v, ctx) => {
+    const iso = parseTctInput(v);
+    if (!iso) {
+      ctx.addIssue({ code: "custom", message: "Enter a valid date and time" });
+      return z.NEVER;
+    }
+    return iso;
+  }),
+});
+
 export const uuidSchema = z.uuid("Invalid id");
 
 export type ActionState = { ok: boolean; message: string };

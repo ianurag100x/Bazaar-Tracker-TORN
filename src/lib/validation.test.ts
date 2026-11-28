@@ -1,5 +1,33 @@
 import { describe, expect, it } from "vitest";
-import { parseTctInput, tradeFormSchema } from "./validation";
+import { incomeFormSchema, parseTctInput, settingsSchema, tradeFormSchema } from "./validation";
+
+describe("settingsSchema", () => {
+  it("turns a tax percentage into a fraction and parses the goal", () => {
+    expect(settingsSchema.parse({ displayName: " Rook ", tornName: "", taxPct: "1.5", monthlyGoal: "$50,000,000" })).toEqual({
+      displayName: "Rook",
+      tornName: null,
+      taxRate: 0.015,
+      monthlyGoal: 50_000_000,
+    });
+  });
+
+  it("allows an empty goal and rejects a tax rate of 100% or more", () => {
+    expect(settingsSchema.parse({ displayName: "", tornName: "", taxPct: "0", monthlyGoal: "" }).monthlyGoal).toBeNull();
+    expect(settingsSchema.safeParse({ displayName: "", tornName: "", taxPct: "100", monthlyGoal: "" }).success).toBe(false);
+  });
+});
+
+describe("incomeFormSchema", () => {
+  it("parses an income entry with an optional category", () => {
+    const r = incomeFormSchema.parse({ amount: "50,000", source: "Discord giveaway", categoryId: "", note: "", occurredAt: "2026-11-01T10:00" });
+    expect(r).toEqual({ amount: 50000, source: "Discord giveaway", categoryId: null, note: null, occurredAt: "2026-11-01T10:00:00.000Z" });
+  });
+
+  it("rejects zero amounts and a missing source", () => {
+    expect(incomeFormSchema.safeParse({ amount: "0", source: "x", categoryId: "", note: "", occurredAt: "2026-11-01T10:00" }).success).toBe(false);
+    expect(incomeFormSchema.safeParse({ amount: "5", source: " ", categoryId: "", note: "", occurredAt: "2026-11-01T10:00" }).success).toBe(false);
+  });
+});
 
 const base = { itemName: " Xanax ", type: "buy", quantity: "3", price: "808500", priceMode: "unit", occurredAt: "2026-11-28T12:20", counterparty: "", note: "" };
 
