@@ -4,6 +4,7 @@ import { Refresh, Trend, Check, Download } from "@/components/icons";
 import { Hero } from "@/components/shell/Hero";
 import { Initials, SignalPill } from "@/components/bits";
 import { AccentChip, btn, Card, CardHeader, EmptyState, Kpi, Segmented } from "@/components/ui";
+import { requestNow } from "@/lib/clock";
 import { getLedger } from "@/lib/data/ledger";
 import { formatAgo, formatHold, formatMoney, formatPct, formatTct } from "@/lib/domain/format";
 import { aggregate, dailyProfit, dailyWinRate, goalPace, itemBreakdown, valueInventory } from "@/lib/domain/stats";
@@ -24,7 +25,7 @@ export default async function DashboardPage({ searchParams }: PageProps<"/">) {
   const rangeKey: RangeKey = typeof sp.range === "string" && sp.range in RANGES ? (sp.range as RangeKey) : "30";
   const ledger = await getLedger();
   const { fifo, prices, watchlist, profile, connection, trades } = ledger;
-  const now = new Date();
+  const now = requestNow();
 
   if (trades.length === 0) {
     return (

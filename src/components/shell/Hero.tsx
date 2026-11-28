@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { Bell, Coin, Gear, Search, Trend, Users, Check } from "@/components/icons";
 import { cx } from "@/components/ui";
+import { requestNow } from "@/lib/clock";
 import { getLedger } from "@/lib/data/ledger";
 import { formatAgo, formatMoney, formatPct, formatTct } from "@/lib/domain/format";
 import { aggregate, goalPace } from "@/lib/domain/stats";
@@ -27,7 +28,7 @@ function greeting(now: Date): string {
 export async function Hero({ active, title, subtitle }: { active: TabId; title?: string; subtitle?: string }) {
   const ledger = await getLedger();
   const { profile, fifo, connection, watchlist, prices } = ledger;
-  const now = new Date();
+  const now = requestNow();
   const full = !title;
   const name = profile.torn_name || profile.display_name || "trader";
   const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
