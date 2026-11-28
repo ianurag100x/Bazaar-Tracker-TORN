@@ -1,5 +1,6 @@
 import "server-only";
 import { decryptKey } from "@/lib/crypto";
+import { fetchAll } from "@/lib/data/fetchAll";
 import { suffixDuplicateKeys } from "@/lib/domain/dedupe";
 import { itemKey } from "@/lib/domain/itemKey";
 import { mapTornLog, pickTradeLogTypes, type TradeLogType } from "@/lib/domain/tornLog";
@@ -68,7 +69,7 @@ async function refreshItems(admin: AdminClient, key: string): Promise<Record<num
 async function snapshotPrices(admin: AdminClient, userId: string) {
   const since = new Date(Date.now() - 90 * 86_400_000).toISOString();
   const [{ data: tx }, { data: watch }] = await Promise.all([
-    admin.from("transactions").select("item_key").eq("user_id", userId).gte("occurred_at", since).limit(5000),
+    fetchAll<{ item_key: string }>((a, b) => admin.from("transactions").select("item_key").eq("user_id", userId).gte("occurred_at", since).order("id").range(a, b)).then((data) => ({ data })),
     admin.from("watchlist").select("item_key").eq("user_id", userId),
   ]);
   const keys = [...new Set([...(tx ?? []), ...(watch ?? [])].map((r) => r.item_key))];

@@ -3,23 +3,13 @@ import { cache } from "react";
 import { requireUser, type SessionUser } from "@/lib/auth";
 import { computeFifo } from "@/lib/domain/fifo";
 import type { FifoResult, Trade } from "@/lib/domain/types";
+import { fetchAll } from "./fetchAll";
 import { createClient } from "@/lib/supabase/server";
 import type { ProfileRow, TransactionRow, WatchRow } from "@/lib/supabase/types";
 
 type Client = Awaited<ReturnType<typeof createClient>>;
 
-const PAGE = 1000; // PostgREST returns at most 1000 rows per request by default.
-
-/** Fetch every row of a query by paging with range(). */
-export async function fetchAll<T>(page: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: { message: string } | null }>): Promise<T[]> {
-  const out: T[] = [];
-  for (let from = 0; ; from += PAGE) {
-    const { data, error } = await page(from, from + PAGE - 1);
-    if (error) throw new Error(error.message);
-    out.push(...(data ?? []));
-    if (!data || data.length < PAGE) return out;
-  }
-}
+export { fetchAll };
 
 export function toTrade(r: TransactionRow): Trade {
   return {

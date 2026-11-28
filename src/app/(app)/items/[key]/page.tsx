@@ -7,7 +7,7 @@ import { WatchForm } from "@/components/forms";
 import { Hero } from "@/components/shell/Hero";
 import { btn, Card, CardHeader, Kpi, Segmented, cx } from "@/components/ui";
 import { requestNow } from "@/lib/clock";
-import { getLedger } from "@/lib/data/ledger";
+import { fetchAll, getLedger } from "@/lib/data/ledger";
 import { formatHold, formatMoney, formatPct, formatTct } from "@/lib/domain/format";
 import { aggregate } from "@/lib/domain/stats";
 import { watchSignal } from "@/lib/domain/watch";
@@ -42,15 +42,12 @@ export default async function ItemPage({ params, searchParams }: PageProps<"/ite
   const from = now - days * 86_400_000;
 
   const supabase = await createClient();
-  const { data: priceRows } = tornId
-    ? await supabase
-        .from("item_prices")
-        .select("captured_at, market_price")
-        .eq("torn_item_id", tornId)
-        .gte("captured_at", new Date(from).toISOString())
-        .order("captured_at")
-        .limit(2000)
-    : { data: [] as { captured_at: string; market_price: number }[] };
+  // Up to 90 days of hourly snapshots (~2160 rows): page past the 1000-row cap.
+  const priceRows = tornId
+    ? await fetchAll<{ captured_at: string; market_price: number }>((a, b) =>
+        supabase.from("item_prices").select("captured_at, market_price").eq("torn_item_id", tornId).gte("captured_at", new Date(from).toISOString()).order("captured_at").range(a, b),
+      )
+    : [];
 
   const flips = ledger.fifo.flips.filter((f) => f.itemKey === key);
   const period = aggregate(flips, { from: new Date(from) });
