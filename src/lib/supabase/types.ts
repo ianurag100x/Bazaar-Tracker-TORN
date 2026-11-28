@@ -98,6 +98,8 @@ export type TornConnectionRow = {
   status: "ok" | "attention" | "error";
   last_synced_at: string | null;
   last_log_timestamp: number | null;
+  backfill_to: number | null;
+  backfill_max: number | null;
   last_error: string | null;
   created_at: string;
   updated_at: string;

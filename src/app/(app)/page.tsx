@@ -4,12 +4,18 @@ import { Refresh, Trend, Check, Download } from "@/components/icons";
 import { Hero } from "@/components/shell/Hero";
 import { Initials, SignalPill } from "@/components/bits";
 import { AccentChip, btn, Card, CardHeader, EmptyState, Kpi, Segmented } from "@/components/ui";
+import { after } from "next/server";
 import { requestNow } from "@/lib/clock";
 import { getLedger } from "@/lib/data/ledger";
+import { createAdminClient } from "@/lib/supabase/admin";
+import { isSyncDue } from "@/lib/torn/logCursor";
+import { syncUser } from "@/lib/torn/sync";
 import { formatAgo, formatHold, formatMoney, formatPct, formatTct } from "@/lib/domain/format";
 import { aggregate, dailyProfit, dailyWinRate, goalPace, itemBreakdown, valueInventory } from "@/lib/domain/stats";
 import type { Flip } from "@/lib/domain/types";
 import { watchSignal } from "@/lib/domain/watch";
+
+export const maxDuration = 60; // room for the on-open sync scheduled with after()
 
 const RANGES = { "7": 7, "30": 30, "90": 90, all: 0 } as const;
 type RangeKey = keyof typeof RANGES;
@@ -26,6 +32,19 @@ export default async function DashboardPage({ searchParams }: PageProps<"/">) {
   const ledger = await getLedger();
   const { fifo, prices, watchlist, profile, connection, trades } = ledger;
   const now = requestNow();
+
+  // Opening the dashboard on a stale ledger starts a sync after the response is sent
+  // (works even without pg_cron); syncUser claims the row, so it never runs twice at once.
+  if (connection && isSyncDue({ paused: connection.paused, lastSyncedAt: connection.lastSyncedAt, intervalMinutes: connection.intervalMinutes }, now.getTime())) {
+    const userId = ledger.user.id;
+    after(async () => {
+      try {
+        await syncUser(userId, createAdminClient());
+      } catch {
+        // Missing service key etc. — the sync page shows configuration problems.
+      }
+    });
+  }
 
   if (trades.length === 0) {
     return (

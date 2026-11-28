@@ -1,7 +1,7 @@
 // Run: npm run db:check — exits non-zero if a migration fails or an RLS rule leaks.
 // Validates the Supabase migrations against real Postgres (PGlite) with a stub auth schema.
 import { PGlite } from "@electric-sql/pglite";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 
 const repo = process.argv[2] ?? process.cwd();
 const db = new PGlite();
@@ -20,7 +20,7 @@ await db.exec(`
   alter default privileges in schema public grant execute on functions to anon, authenticated, service_role;
 `);
 
-for (const f of ["20261128000001_init.sql", "20261128000002_rls.sql"]) {
+for (const f of readdirSync(`${repo}/supabase/migrations`).filter((n) => n.endsWith(".sql")).sort()) {
   await db.exec(readFileSync(`${repo}/supabase/migrations/${f}`, "utf8"));
   console.log("applied", f);
 }

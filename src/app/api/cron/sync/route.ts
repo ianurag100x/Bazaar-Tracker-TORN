@@ -1,6 +1,7 @@
 import { timingSafeEqual } from "node:crypto";
 import { NextResponse, type NextRequest } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { isSyncDue } from "@/lib/torn/logCursor";
 import { syncUser } from "@/lib/torn/sync";
 
 export const maxDuration = 60;
@@ -30,7 +31,7 @@ async function handle(request: NextRequest) {
     .order("last_synced_at", { ascending: true, nullsFirst: true });
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
 
-  const due = (conns ?? []).filter((c) => !c.last_synced_at || Date.now() - Date.parse(c.last_synced_at) >= (c.sync_interval_minutes - 1) * 60_000);
+  const due = (conns ?? []).filter((c) => isSyncDue({ paused: false, lastSyncedAt: c.last_synced_at, intervalMinutes: c.sync_interval_minutes }, Date.now()));
   const results: { user: string; status: string; newTrades: number }[] = [];
   for (const c of due) {
     if (Date.now() - started > BUDGET_MS) break;

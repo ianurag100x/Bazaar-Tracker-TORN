@@ -1,23 +1,22 @@
 import "server-only";
 import { decryptKey } from "@/lib/crypto";
 import { itemKey } from "@/lib/domain/itemKey";
-import { mapTornLog, pickTradeLogTypes, type TornLogEntry, type TradeLogType } from "@/lib/domain/tornLog";
+import { mapTornLog, pickTradeLogTypes, type TradeLogType } from "@/lib/domain/tornLog";
 import type { DraftTrade } from "@/lib/domain/types";
 import { watchSignal } from "@/lib/domain/watch";
 import type { AdminClient } from "@/lib/supabase/admin";
 import type { Json } from "@/lib/supabase/types";
 import { TornApiError, tornFetch } from "./client";
-import { nextLogWindow, type LogWindow } from "./paging";
+import { collectLogs, firstSyncFrom, nextCursor, type CursorState, type LogPage } from "./logCursor";
 
 const LIMIT = 100;
 const MAX_PAGES = 20;
 const ITEMS_TTL_MS = 60 * 60_000;
 const LOGTYPES_TTL_MS = 7 * 24 * 60 * 60_000;
-const FIRST_SYNC_LOOKBACK_S = 30 * 24 * 3600;
+const CLAIM_MS = 45_000;
 
 export type SyncSummary = { status: "ok" | "warning" | "error" | "skipped"; newTrades: number; duplicates: number; unparsed: number; message: string };
 
-type LogsResponse = { log: TornLogEntry[]; _metadata?: { nanostamp?: string } };
 type ItemsResponse = { items: { id: number; name: string; type?: string; value?: { market_price?: number | null } }[] };
 
 async function getMeta<T>(admin: AdminClient, key: string): Promise<{ value: T; updatedAt: number } | null> {
@@ -84,35 +83,6 @@ async function snapshotPrices(admin: AdminClient, userId: string) {
   }
 }
 
-/** Fetch trade log entries since `from` (inclusive), handling either result order. */
-async function fetchLogs(key: string, ids: number[], from: number): Promise<{ entries: TornLogEntry[]; truncated: boolean }> {
-  const seen = new Map<string, TornLogEntry>();
-  let window: LogWindow = { from };
-  let nanostamp: string | undefined;
-  for (let page = 0; page < MAX_PAGES; page++) {
-    const res = await tornFetch<LogsResponse>("/user/log", key, {
-      log: ids.join(","),
-      limit: LIMIT,
-      from: window.from,
-      to: nanostamp ? undefined : window.to,
-      nanostamp,
-    });
-    const batch = (res.log ?? []).map((e) => ({ ...e, id: String(e.id) }));
-    for (const e of batch) seen.set(String(e.id), e);
-    const step = nextLogWindow(batch.map((e) => ({ id: String(e.id), timestamp: e.timestamp })), LIMIT, window);
-    if ("done" in step) return { entries: [...seen.values()], truncated: false };
-    if ("stuck" in step) {
-      // 100+ entries in one second: fall back to Torn's nanosecond cursor.
-      if (!res._metadata?.nanostamp || res._metadata.nanostamp === nanostamp) return { entries: [...seen.values()], truncated: true };
-      nanostamp = res._metadata.nanostamp;
-      continue;
-    }
-    nanostamp = undefined;
-    window = step.next;
-  }
-  return { entries: [...seen.values()], truncated: true };
-}
-
 function toRow(t: DraftTrade) {
   return {
     item_name: t.itemName,
@@ -169,30 +139,54 @@ async function evaluateAlerts(admin: AdminClient, userId: string) {
 /** Run one sync for one user with the service-role client. Never throws; records the run. */
 export async function syncUser(userId: string, admin: AdminClient): Promise<SyncSummary> {
   const started = new Date().toISOString();
-  const { data: conn } = await admin.from("torn_connections").select("*").eq("user_id", userId).maybeSingle();
-  if (!conn) return { status: "skipped", newTrades: 0, duplicates: 0, unparsed: 0, message: "No Torn API key saved." };
+  // Claim the connection so overlapping syncs (cron + Sync now + on-open) don't run twice.
+  const { data: claimed } = await admin
+    .from("torn_connections")
+    .update({ last_synced_at: started })
+    .eq("user_id", userId)
+    .or(`last_synced_at.is.null,last_synced_at.lt.${new Date(Date.now() - CLAIM_MS).toISOString()}`)
+    .select("*")
+    .maybeSingle();
+  if (!claimed) {
+    const { count } = await admin.from("torn_connections").select("user_id", { count: "exact", head: true }).eq("user_id", userId);
+    return { status: "skipped", newTrades: 0, duplicates: 0, unparsed: 0, message: count ? "A sync just ran — try again in a minute." : "No Torn API key saved." };
+  }
+  const conn = claimed;
 
   let summary: SyncSummary;
-  let lastLog = conn.last_log_timestamp === null ? null : Number(conn.last_log_timestamp);
+  let cursor: CursorState | null =
+    conn.last_log_timestamp === null
+      ? null
+      : { lastLog: Number(conn.last_log_timestamp), backfillTo: conn.backfill_to === null ? null : Number(conn.backfill_to), backfillMax: conn.backfill_max === null ? null : Number(conn.backfill_max) };
   let connStatus: "ok" | "attention" | "error" = "ok";
   try {
     const key = decryptKey({ cipher: conn.key_cipher, iv: conn.key_iv, tag: conn.key_tag });
     const types = await tradeLogTypes(admin, key);
     const names = await refreshItems(admin, key);
 
-    if (lastLog === null) {
-      // First sync: start after the newest stored trade so legacy imports aren't duplicated.
-      const { data: newest } = await admin.from("transactions").select("occurred_at").eq("user_id", userId).order("occurred_at", { ascending: false }).limit(1).maybeSingle();
-      lastLog = newest ? Math.floor(Date.parse(newest.occurred_at) / 1000) + 1 : Math.floor(Date.now() / 1000) - FIRST_SYNC_LOOKBACK_S;
+    if (cursor === null) {
+      // First sync: start after the newest trade imported from the old tracker, else 30 days back.
+      const { data: newestLegacy } = await admin
+        .from("transactions")
+        .select("occurred_at")
+        .eq("user_id", userId)
+        .eq("source", "legacy")
+        .order("occurred_at", { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      cursor = { lastLog: firstSyncFrom(newestLegacy?.occurred_at ?? null, Date.now()), backfillTo: null, backfillMax: null };
     }
 
-    const { entries, truncated } = await fetchLogs(key, types.map((t) => t.id), lastLog);
+    const ids = types.map((t) => t.id).join(",");
+    const result = await collectLogs(
+      (p) => tornFetch<LogPage>("/user/log", key, { log: ids, limit: p.limit, from: p.from, to: p.to, nanostamp: p.nanostamp }),
+      { from: cursor.lastLog, to: cursor.backfillTo ?? undefined },
+      { limit: LIMIT, maxPages: MAX_PAGES },
+    );
     const kinds = new Map(types.map((t) => [t.id, t]));
     const drafts: DraftTrade[] = [];
     const review: { user_id: string; source: "torn_api"; external_id: string; raw: Json; reason: string }[] = [];
-    let maxTs = lastLog;
-    for (const e of entries) {
-      maxTs = Math.max(maxTs, e.timestamp);
+    for (const e of result.entries) {
       const kind = kinds.get(e.details?.id);
       if (!kind) continue;
       const m = mapTornLog(e, kind, names);
@@ -204,17 +198,17 @@ export async function syncUser(userId: string, admin: AdminClient): Promise<Sync
     if (review.length) await admin.from("sync_review").upsert(review, { onConflict: "user_id,external_id", ignoreDuplicates: true });
     await snapshotPrices(admin, userId);
     await evaluateAlerts(admin, userId);
-    lastLog = truncated ? maxTs : Math.max(maxTs, lastLog);
+    cursor = nextCursor(cursor, result);
 
     summary = {
-      status: review.length || truncated ? "warning" : "ok",
+      status: review.length ? "warning" : "ok",
       newTrades: inserted,
       duplicates: drafts.length - inserted,
       unparsed: review.length,
       message: [
         inserted ? `${inserted} new trade${inserted === 1 ? "" : "s"}` : "No new trades",
         review.length ? `${review.length} log ${review.length === 1 ? "entry" : "entries"} need review` : null,
-        truncated ? "more to fetch next run" : null,
+        result.truncated ? "older history continues next run" : null,
       ]
         .filter(Boolean)
         .join(" · "),
@@ -233,7 +227,7 @@ export async function syncUser(userId: string, admin: AdminClient): Promise<Sync
     .from("torn_connections")
     .update({
       last_synced_at: new Date().toISOString(),
-      last_log_timestamp: lastLog,
+      ...(cursor ? { last_log_timestamp: cursor.lastLog, backfill_to: cursor.backfillTo, backfill_max: cursor.backfillMax } : {}),
       status: connStatus,
       last_error: summary.status === "ok" ? null : summary.message,
     })
