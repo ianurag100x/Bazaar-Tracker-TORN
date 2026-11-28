@@ -2,7 +2,7 @@
 
 This is the living record of the system, its features and every improvement. **Anyone changing the project, human or agent, updates this file in the same commit**, at minimum the [Changelog](#changelog). Start with [AGENTS.md](AGENTS.md) for the working rules.
 
-_Last updated 2026-11-28 · branch `v2-rebuild` · v2.0.0_
+_Last updated 2026-11-28 · branch `v2-rebuild` · v2.0.1_
 
 ---
 
@@ -103,12 +103,13 @@ src/
   lib/
     domain/                    PURE logic + tests: types, itemKey, fifo, stats, format, dedupe,
                                parser (paste/CSV), tornLog (API log mapper), legacy (v1 backup), watch
-    torn/                      client (fetch + error mapping), paging (order-agnostic), sync (server-only)
+    torn/                      client (fetch + error mapping), paging (order-agnostic), logCursor (collect pages,
+                               resume/backfill cursor, first-sync floor, isSyncDue), sync (server-only)
     supabase/                  server (user), admin (service role), types (hand-written Database type)
-    data/ledger.ts             getLedger(), fetchAll(), toTrade()
+    data/ledger.ts             getLedger(), toTrade()  ·  data/fetchAll.ts: page past PostgREST's 1000-row cap
     auth.ts, env.ts, clock.ts, crypto.ts, csv.ts, validation.ts
 supabase/
-  migrations/                  20261128000001_init.sql (schema), 20261128000002_rls.sql (policies/grants)
+  migrations/                  0001_init.sql (schema), 0002_rls.sql (policies/grants), 0003_sync_cursor.sql (backfill cursor)
   optional/schedule_sync.sql   pg_cron job that calls /api/cron/sync every 15 min
 scripts/check-migrations.mjs   `npm run db:check`: runs migrations in PGlite and asserts RLS rules
 docs/superpowers/specs|plans   v2 design spec and implementation plan
@@ -142,11 +143,11 @@ erDiagram
 | `insert_trades(p_user, p_rows jsonb)` | Bulk insert with `ON CONFLICT DO NOTHING`. Returns the number inserted. SECURITY INVOKER, so RLS still applies. |
 | `income`, `income_categories` | Other income, kept separate from flip profit. |
 | `watchlist`, `alerts` | One watch row per item. `last_signal` makes alerts fire once per window. |
-| `torn_connections` | `key_cipher/iv/tag` are **not readable by users** (column grants). Users can read status columns and update `paused`, `sync_interval_minutes`. |
+| `torn_connections` | `key_cipher/iv/tag` are **not readable by users** (column grants). Users can read status columns and update `paused`, `sync_interval_minutes`. `last_log_timestamp`, `backfill_to` and `backfill_max` hold the sync cursor (service role only). |
 | `sync_runs`, `sync_review` | Run history; Torn log entries we couldn't map (raw JSON + reason). |
 | `items`, `item_prices`, `torn_meta` | Shared Torn catalog (readable by signed-in users, written by the service role); hourly price snapshots; sync cache (`trade_log_types`, `items_refreshed_at`). |
 
-`dedupeKey = item_key|type|quantity|total(2dp)|unix_seconds`. Every source computes it the same way, so a pasted line and the API copy of the same trade collide and are stored once.
+`dedupeKey = item_key|type|quantity|total(2dp)|unix_seconds`. Every source computes it the same way, so a pasted line and the API copy of the same trade collide and are stored once. When two genuinely identical trades share a key, the repeats are numbered in a stable order (`key`, `key#2`, …) by `suffixDuplicateKeys`, so both are stored and still line up one-to-one with the same pair from another source.
 
 ---
 
@@ -166,7 +167,8 @@ erDiagram
 - **Paste parser** (`parser.ts`):
   - Torn trade lines, with "a/an/some" meaning 1 and "after $X in fees" handled.
   - Timestamps are parsed as **UTC**. v1 used browser local time; that bug is fixed.
-  - Standalone timestamp lines are rejoined, and there is a CSV/TSV column mapper.
+  - Standalone timestamp lines are rejoined.
+  - A CSV/TSV column mapper (`parseCsv`) exists and is tested, but **no screen uses it yet** (known gap).
 - **Tax rate:** stored as a fraction. Item-market sells are already net of fees in the logs, so the recommended rate is 0 (otherwise fees are double-counted).
 
 ---
@@ -182,14 +184,20 @@ Verified against the official v2 spec (https://www.torn.com/swagger/openapi.json
 - **Our handling of the gaps:**
   - Trade log type IDs are found **by title** from `GET /torn/logtypes`: "Bazaar buy/sell", "Item market buy/sell". They're cached in `torn_meta` for a week.
   - `mapTornLog` reads the known spellings (`items[].{id,qty}`, `item`, `quantity|qty|amount`, `cost_each|price`, `cost_total|total`, `fee`, `seller|buyer`). Anything it can't read goes to `sync_review` with the raw JSON. **Check the review queue after the first real sync and extend `tornLog.ts` if Torn uses other keys.**
-  - Paging (`paging.ts`) detects whether pages are newest-first or oldest-first and walks the window. It falls back to `_metadata.nanostamp` when 100+ entries share a second, and caps at 20 pages per run (the rest continue next run).
+  - Paging (`paging.ts`, `logCursor.ts`) detects whether pages are newest-first or oldest-first and walks the window. It falls back to `_metadata.nanostamp` when 100+ entries share a second, and caps at 20 pages (about 2,000 entries) per run.
+  - **Resume cursor:** if a newest-first run stops early, it has only fetched the newest part of its window. In that case it saves `backfill_to` (the oldest second it reached) and `backfill_max`, and leaves `last_log_timestamp` unchanged. The next run fills `[last_log_timestamp, backfill_to]` first, then moves forward. Oldest-first runs just advance `last_log_timestamp`. Tested with a 2,500-entry backlog in both orders.
+  - When Torn's explicit total equals qty × unit and a fee is listed, the fee is subtracted, so the stored total is net and matches the pasted line.
 - **Prices:** `GET /torn/items`, using the `value.market_price` field. The shared `items` table refreshes at most hourly. `item_prices` gets one snapshot per item per hour, only for items the syncing user traded in the last 90 days or watches.
-- **The first sync starts after the newest stored trade** (or 30 days back if there are none). This is so a legacy import, whose times may be shifted, isn't duplicated.
+- **The first sync starts just after the newest trade imported from the old tracker** (`source = legacy`), or 30 days back if there is none. Manual and pasted trades don't move this floor, because they dedupe exactly against API copies.
+- **Overlap guard:** `syncUser` first claims the connection by setting `last_synced_at`, but only if it's empty or more than 45 s old. Cron, *Sync now* and the on-open sync therefore never run at the same time for one user.
 - **Errors:**
   - 2 = bad key, 16 = not Full access, 18/13 = paused or disabled. These set the connection to `attention`.
   - 5/8 = rate limited, 9/17/24 = try again later. These are retried next run.
   - Messages are human-readable on the sync page.
-- **Scheduling:** `/api/cron/sync` (Bearer `CRON_SECRET`, 50 s budget, due-first) is called every 15 min by **Supabase pg_cron** (`supabase/optional/schedule_sync.sql`). Vercel Hobby cron runs only daily, which is why pg_cron does it. Users can also press "Sync now"; saving a key runs a first sync.
+- **Scheduling:** `/api/cron/sync` (Bearer `CRON_SECRET`, 50 s budget, due-first via `isSyncDue`) is called every 15 min by **Supabase pg_cron** (`supabase/optional/schedule_sync.sql`). Vercel Hobby cron runs only daily, which is why pg_cron does it. Syncs also happen in three other ways:
+  - **Opening the dashboard on a stale ledger** schedules one with Next's `after()`, so the app syncs even without pg_cron.
+  - Users can press *Sync now*.
+  - Saving a key runs a first sync.
 
 ---
 
@@ -198,8 +206,9 @@ Verified against the official v2 spec (https://www.torn.com/swagger/openapi.json
 | Name | Where | Notes |
 |---|---|---|
 | `NEXT_PUBLIC_SUPABASE_URL` | all | `https://tzgxxeffscyqpzxsdvkg.supabase.co` (owner's project) |
-| `NEXT_PUBLIC_SUPABASE_ANON_KEY` | all | or `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` |
-| `SUPABASE_SERVICE_ROLE_KEY` | server | or `SUPABASE_SECRET_KEY`. Sync, key storage, invites, catalog. **Never expose it.** |
+| `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | all | `sb_publishable_…`. Browser-safe; replaces the legacy `anon` key. |
+| `SUPABASE_SECRET_KEY` | server | `sb_secret_…`. Bypasses RLS; replaces the legacy `service_role` key. Used for sync, key storage, invites and the catalog. **Never expose it, prefix it with `NEXT_PUBLIC_`, or log it.** |
+| _(legacy)_ `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY` | | Read only as a fallback when the new keys are empty. Supabase is deprecating these JWT keys in early 2027 ([migration guide](https://supabase.com/docs/guides/getting-started/migrating-to-new-api-keys)). supabase-js 2.119 sends the new keys correctly. |
 | `TORN_KEY_SECRET` | server | 32 random bytes, base64. Encrypts Torn keys. **Changing it makes saved keys unreadable** (users re-enter them). |
 | `CRON_SECRET` | server | Shared with the pg_cron job. |
 | `NEXT_PUBLIC_SITE_URL` | all | Magic-link and invite redirects, e.g. `https://<app>.vercel.app`. |
@@ -218,11 +227,13 @@ The template is `.env.example`. `.env.local` is git-ignored.
       - Set *Invite user* to link to `{{ .SiteURL }}/auth/confirm?token_hash={{ .TokenHash }}&type=invite`.
       - Set *Magic link* to `{{ .SiteURL }}/auth/confirm?token_hash={{ .TokenHash }}&type=email`. This works across devices; the default PKCE link also works through `/auth/callback`.
    5. Create **your own account first**: Auth → Users → *Invite user* (or *Add user*) with your email. The first profile becomes `owner`.
-   6. Optional: enable the `pg_cron` and `pg_net` extensions, fill in and run `supabase/optional/schedule_sync.sql`.
+   6. Under **Project Settings → API Keys**, use the **new** keys. Copy the *publishable* key (`sb_publishable_…`) into `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`. Create or copy a *secret* key (`sb_secret_…`) into `SUPABASE_SECRET_KEY`. Don't use the legacy `anon` / `service_role` keys for a new setup.
+   7. Optional: under **Auth → JWT Keys**, move to asymmetric JWT signing keys. `getClaims()` then verifies sessions locally instead of calling the Auth server.
+   8. Optional: enable the `pg_cron` and `pg_net` extensions, fill in and run `supabase/optional/schedule_sync.sql`. Without it, the dashboard still syncs a stale ledger when it's opened.
 2. **Vercel:** import the repo (branch `v2-rebuild` until merged). The framework preset is Next.js. Add all the env vars above and deploy. Update `NEXT_PUBLIC_SITE_URL` and the Supabase URLs to the deployed domain.
 3. **Bring the old data across:**
    1. In the v1 app: Settings → *Export JSON backup*.
-   2. In v2: Import & sync → *Import from the old tracker*. If v1 ran in your local time zone (UTC−5, for example), pick "+5 hours" to correct the times.
+   2. In v2: Import & sync → *Import from the old tracker*. Set *Old tracker's time zone* to the zone of the computer you ran v1 on. It defaults to this device's zone; for example, `Asia/Kolkata` for UTC+5:30. v1 read Torn times as local time, and the import converts them back to Torn City Time, handling daylight saving and half-hour zones. Choose `UTC` to keep times unchanged.
    3. Re-importing the same file is safe because the original ids are kept.
 4. **Connect Torn:** Import & sync → paste a **Full access** API key. That runs the first sync. Check the review queue.
 
@@ -275,7 +286,8 @@ Local dev: `npm install`, fill in `.env.local`, then `npm run dev` → http://lo
   - Torn API key: validated, Full access only, encrypted.
   - Sync now, interval, pause, and activity history.
   - Paste-log import with a new / already stored / fix-it preview.
-  - Old-tracker JSON import with time-zone correction.
+  - Old-tracker JSON import with time-zone correction (IANA zone, DST-aware).
+  - The dashboard syncs a stale ledger automatically when opened.
   - A queue for unreadable log entries.
 - **Settings:** names, tax rate, monthly goal, theme, friends, and exports (trades CSV, income CSV, JSON backup). CSV export neutralises spreadsheet formulas.
 - **Themes:** light Greenback and dark Midnight, following the device by default with a toggle in the account menu.
@@ -300,7 +312,7 @@ Each line is mapped to the v1 risks in `docs/legacy/v1-handover.md` §8.
 | 10. Approximate, client-only dedupe | DB-enforced unique keys shared across API, paste and legacy. |
 | 11. Case-sensitive FIFO | `item_key` normalization (tested). |
 | 12. Silent UI failures | Every form shows a success or error message; the error boundary explains missing configuration. |
-| 13–16. Stale copy, unused deps, missing date column, no tests | Rewritten copy, lean dependencies, date column in CSV mapping, 52 unit tests plus a DB check. |
+| 13–16. Stale copy, unused deps, missing date column, no tests | Rewritten copy, lean dependencies, date column in CSV mapping, 71 unit tests plus a DB check. |
 
 ---
 
@@ -316,9 +328,10 @@ Calls made during the build, so they can be revisited:
 - The theme is stored in the browser (next-themes), not synced to the profile.
 - Add and edit trades in a side drawer driven by the URL (`?add=1`, `?tx=<id>`), not a modal.
 - "Already owned" = a buy at the sale price, so no profit is counted.
-- The first sync starts after the newest stored trade.
+- The first sync starts after the newest **legacy** trade (else 30 days back).
+- A capped newest-first sync keeps a backfill cursor instead of skipping ahead.
 - Price snapshots only for traded or watched items, hourly.
-- Old-backup duplicates inside one file are dropped and counted.
+- Identical trades are never dropped; repeats get numbered dedupe keys.
 - Sign-in never reveals whether an email has an account.
 - The email alert toggle is stored, but sending isn't built yet.
 
@@ -333,6 +346,27 @@ Calls made during the build, so they can be revisited:
 5. **Mobile polish.** Pages are responsive, but they're designed desktop-first.
 6. **End-to-end tests** (Playwright against a Supabase branch) and generated DB types (`supabase gen types`) instead of the hand-written `types.ts`.
 7. **Scrub the v1 CSVs from git history** if the GitHub repo is public.
+8. **Wire `parseCsv` into the paste screen** (CSV/TSV column mapping), and store unreadable pasted lines in `sync_review`.
+9. **Minor review findings deferred at v2.0.** Each is small and has a clear fix:
+   - **"Already owned" isn't exactly zero.** It uses the gross `unit_price` and ignores the tax rate, so the flip shows a small −fee/−tax. Fix: use `total_price / quantity × (1 − tax_rate)`.
+   - **False $0 alerts.** `evaluateAlerts` doesn't skip a market price of 0.
+   - **Fractional quantities** are accepted by the forms, the legacy import and the DB. Fix: `.int()` plus a DB check.
+   - **Impossible dates roll over.** `parseTctInput` turns Feb 31 into Mar 3; validate the day of the month.
+   - **Export paging** should also `.order("id")`. `fetchAll` assumes the project's max rows is at least 1000.
+   - **Paste preview** sends 300 keys per `.in()`, which may exceed URL limits. Use batches of about 100, and show errors.
+   - **One bad legacy row fails its batch.** An empty name or source after trimming, or an amount ≤ 0, fails the whole batch. Pre-validate against the DB checks.
+   - **Cron calls Torn for broken keys.** It still calls Torn for `status = attention` connections every interval; back off instead.
+   - **No pending state or confirmation** on *Sync now* and *Remove key*. There is also no `maxDuration` on `/sync`, while saving a key runs the first sync inline.
+   - **CSV formula guard** should also catch a leading `\t` or `\r`.
+   - **Rotated secret.** If `TORN_KEY_SECRET` is rotated, the raw crypto error shows in `last_error`; map it to "re-enter your key".
+   - **Site URL fallback.** `siteUrl()` falls back to localhost when `NEXT_PUBLIC_SITE_URL` is missing; fail loudly in production instead.
+   - **Cross-user category id.** `income.category_id` can hold another user's category id (the FK bypasses RLS, so nothing leaks). Add a trigger or composite FK.
+   - **FIFO buy cost** uses `unitPrice` while sells pro-rate `totalPrice`; pro-rate the buy total too.
+   - **Small leftovers:**
+     - `unreadAlerts` is unused, and alerts aren't marked read on view.
+     - `supabase/README.md` (setup lives here instead).
+     - Void actions (delete, snooze) show no message.
+     - `revoke execute … from anon` is a no-op (harmless).
 
 ---
 
@@ -340,7 +374,8 @@ Calls made during the build, so they can be revisited:
 
 Results at the end of the v2.0 build (2026-11-28):
 
-- `npm test`: 52/52 unit tests pass across 11 files (domain FIFO and stats, parser, Torn log mapper, legacy import, watch signals, validation, CSV, crypto, Torn error mapping, paging).
+- `npm test`: 71/71 unit tests pass across 15 files (domain FIFO and stats, parser, Torn log mapper, dedupe, legacy import incl. time zones, watch signals, validation, CSV, crypto, Torn error mapping, paging, sync cursor, fetchAll, env keys).
+- Final whole-branch review by an independent reviewer: one Critical and six Important findings, all fixed, each with a failing test first. The Minor findings are deferred and listed under Known gaps §9.
 - Browser check: the sign-in page renders correctly in both themes at desktop and narrow widths. Without Supabase keys, signed-in pages show the "app isn't configured yet" message instead of crashing.
 - `npm run db:check`: migrations apply, and the RLS checks pass (own rows only, no cross-user inserts, encrypted key not readable, role not writable, anonymous blocked, duplicates skipped).
 - `npm run lint`, `npm run typecheck`, `npm run build`: pass.
@@ -351,6 +386,17 @@ Results at the end of the v2.0 build (2026-11-28):
 ## Changelog
 
 Newest first. Add a line for every change: date, what changed, and why.
+
+- **2026-11-28 · v2.0.1.** Supabase **new API keys**: the app now prefers `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` (`sb_publishable_…`) and `SUPABASE_SECRET_KEY` (`sb_secret_…`), falling back to the legacy anon / service_role keys, which Supabase deprecates in early 2027. `.env.example`, setup steps and messages are updated, and the key selection is tested. Requested by the owner.
+- **2026-11-28 · v2.0.1.** Fixes from the final code review:
+  - Sync resume cursor so a long newest-first backlog is never skipped (migration 0003).
+  - The first sync starts from the newest *legacy* trade.
+  - The dashboard syncs a stale ledger on open, and syncs claim the row so they never overlap.
+  - Fees are subtracted from gross API totals, so profit is net and pasted copies still match.
+  - Identical same-second trades are kept with numbered dedupe keys.
+  - Old-tracker times are corrected by IANA time zone (right sign; DST and half-hour zones).
+  - The item price history and the snapshot item list are no longer cut off at 1,000 rows.
+  - The minor findings are recorded under Known gaps §9.
 
 - **2026-11-28 · v2.0.0.** Full rebuild on `v2-rebuild`:
   - Next.js 16 + Supabase.
